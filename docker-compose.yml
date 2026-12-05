@@ -1,0 +1,58 @@
+# Crawl4AI, standalone (no VPN). This is what plain `docker compose up -d` runs.
+# To route all of its traffic through a gluetun WireGuard VPN container, add the
+# override file:  docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+#
+# Configuration comes from .env (copy .env.example). Nothing secret lives in this file.
+
+name: private-crawl4ai-mcp
+
+services:
+  crawl4ai:
+    image: unclecode/crawl4ai:${CRAWL4AI_VERSION:-0.9.6}
+    container_name: ${CRAWL4AI_CONTAINER:-private-crawl4ai-mcp}
+    environment:
+      # Bearer token required by the API. Compose stops with an error if it is unset or
+      # blank (${VAR:?}). Compose interpolation cannot test a value's prefix, so the
+      # startup guard in `command:` below rejects CHANGE_ME placeholders.
+      - CRAWL4AI_API_TOKEN=${CRAWL4AI_API_TOKEN:?Set CRAWL4AI_API_TOKEN in .env (openssl rand -hex 32)}
+      # Server-side clamps still apply (max pages / depth).
+      - CRAWL4AI_ALLOW_DEEP_CRAWL=${CRAWL4AI_ALLOW_DEEP_CRAWL:-true}
+      # CRAWL4AI_ALLOW_INTERNAL_URLS is deliberately left unset so the SSRF guard
+      # keeps blocking crawls of private/internal addresses.
+    ports:
+      # Bind only to the interface you want to serve on: 127.0.0.1 (this host),
+      # a LAN address, or a Tailscale address. Never 0.0.0.0 on an internet-facing host.
+      - "${BIND_ADDRESS:-127.0.0.1}:${CRAWL4AI_PORT:-11235}:11235"
+    # Startup guard, then the image's normal start command (bash entrypoint.sh in /app).
+    # Refuses a blank token or one still starting with CHANGE_ME, exits 64, and logs why.
+    command:
+      - bash
+      - -c
+      - |
+        case "$${CRAWL4AI_API_TOKEN:-}" in
+          ""|CHANGE_ME*) echo "private-crawl4ai-mcp: CRAWL4AI_API_TOKEN is blank or still a CHANGE_ME placeholder; set a real token in .env (openssl rand -hex 32)" >&2; exit 64 ;;
+        esac
+        exec bash entrypoint.sh
+    user: "appuser"
+    shm_size: "1gb"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/lib/redis:uid=999,gid=999,mode=0700
+      - /var/lib/crawl4ai/outputs:uid=999,gid=999,mode=0700
+      - /home/appuser/.crawl4ai:uid=999,gid=999,mode=0700
+      - /home/appuser/.cache/url_seeder:uid=999,gid=999,mode=0700
+      - /home/appuser/.gunicorn:uid=999,gid=999,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { cpus: "${CRAWL4AI_CPUS:-3.0}", memory: "${CRAWL4AI_MEMORY:-2560M}", pids: 512 }
+        reservations: { memory: 1G }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11235/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

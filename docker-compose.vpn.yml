@@ -1,0 +1,52 @@
+# VPN override: routes ALL Crawl4AI traffic through a gluetun WireGuard container.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+#
+# Requires Docker Compose v2.24.4 or newer (uses the `!reset` YAML tag).
+# Crawl4AI shares gluetun's network namespace, so if the tunnel drops there is
+# no route out (gluetun's firewall acts as the kill switch). The API port is
+# published by gluetun instead of by the crawl4ai service.
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:${GLUETUN_VERSION:-v3.41.3}
+    container_name: ${GLUETUN_CONTAINER:-private-crawl4ai-mcp-gluetun}
+    cap_add: [NET_ADMIN]                       # required by gluetun; the only added capability
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-protonvpn}
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:?Set WIREGUARD_PRIVATE_KEY in .env to use VPN mode}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:?Set WIREGUARD_ADDRESSES in .env to use VPN mode}
+      # Server pool gluetun picks from. Each VPN restart connects to a random server
+      # matching these filters, which is what the rotation script relies on.
+      # Comma-separated; leave empty to allow any server.
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES:-}
+      - SERVER_CITIES=${SERVER_CITIES:-}
+      - VPN_PORT_FORWARDING=off                # a crawler needs no inbound VPN port
+      - FIREWALL_INPUT_PORTS=11235             # lets the published API port through gluetun's firewall
+      - FIREWALL_OUTBOUND_SUBNETS=             # empty on purpose: no LAN / docker-subnet egress
+      - DNS_UPSTREAM_RESOLVER_TYPE=DoT
+      - DNS_UPSTREAM_RESOLVERS=cloudflare
+      - HTTPPROXY=off
+      - HEALTH_TARGET_ADDRESSES=cloudflare.com:443,github.com:443
+      - HEALTH_RESTART_VPN=on
+      - PUBLICIP_ENABLED=on
+      - HTTP_CONTROL_SERVER_ADDRESS=127.0.0.1:8000   # control API, loopback only inside the namespace
+      - TZ=${TZ:-UTC}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${CRAWL4AI_PORT:-11235}:11235"
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M, pids: 128 }
+    restart: unless-stopped
+
+  crawl4ai:
+    network_mode: "service:gluetun"            # all egress goes through the tunnel
+    ports: !reset []                           # published by gluetun instead
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true                          # recreate when gluetun is recreated (shared netns)

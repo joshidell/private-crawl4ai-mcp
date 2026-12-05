@@ -1,0 +1,13 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+*.conf
+*.wg
+*.key
+*.pem
+token
+*.token
+*_TOKEN
+.rotate-state/
+*.log
