@@ -11,7 +11,7 @@ This repository only configures and wraps other projects. It vendors none of the
 - **VPN mode** (opt-in): an override file puts Crawl4AI behind a [gluetun](https://github.com/qdm12/gluetun)
   WireGuard container. All scraper traffic leaves through the VPN, and if the tunnel drops there is no route out.
 - **Rotation**: `scripts/rotate-exit-ip.sh` reconnects the VPN to get a fresh exit IP when a site blocks you.
-- **MCP bridge**: `bin/crawl4ai-mcp.sh` is a small wrapper that connects an MCP client (stdio) to Crawl4AI's MCP endpoint, with the API token read from a file. It is not Crawl4AI itself.
+- **MCP bridge**: `bin/crawl4ai-mcp.sh` is a small wrapper that connects an MCP client (stdio) to Crawl4AI's MCP endpoint, with the API token read from a file. It also makes plain markdown the default (see [below](#why-raw-markdown-is-the-default)). It is not Crawl4AI itself.
 
 ## Architecture
 
@@ -142,6 +142,32 @@ is passed to `mcp-remote` through an environment variable, so it never appears i
 client config, and the script never prints it. Plain `http://` is accepted so you can reach a private-network
 address; use `https://` through a reverse proxy for anything else.
 
+## Why raw markdown is the default
+
+Crawl4AI's `md` tool defaults to the `fit` filter, which is great for articles but can silently damage tables.
+`lib/mcp-filter.mjs` (run by `bin/crawl4ai-mcp.sh`) therefore changes three things for MCP clients:
+
+- `md` defaults to `f=raw` (plain markdown). `fit`, `bm25` and `llm` stay available: pass `f` explicitly. The tool
+  descriptions say that `fit` and `bm25` are for prose only and can drop table cells or whole columns.
+- `md` returns plain markdown that starts with `Source: <url>` so the agent can cite the page. The crawl tool
+  prepends the same line (using `redirected_url`, else `url`) to each markdown field. `raw:` HTML input gets no Source line.
+- Everything else (`html`, `pdf`, `screenshot`, `execute_js`, `ask`) passes through untouched.
+
+Benchmark (cl100k tokens, one run on 2026-12-05, Crawl4AI 0.9.6; the second page is live, so its numbers will drift):
+
+| Page | Raw HTML | Plain (`raw`) | `fit` | `bm25` |
+|---|---|---|---|---|
+| Test docs page (nav/sidebar/footer + a table where "Installer" appears twice, 2.3.1 and 3.0.0, each with its own link) | 2,853 | 1,313 (54% saved), both version/URL pairs correct | 445 (84% saved), dropped a link cell so a row shifted columns | 155 (95% saved), table garbled |
+| Node.js previous-releases page (public) | 110,052 | 3,082 (97.2% saved), 25/25 version/link pairs correct | dropped the version column | not tested |
+
+Plain markdown saves most of the tokens on bloated pages and keeps each row's version next to its own link. The
+extra savings from `fit` and `bm25` were not worth a wrong citation. The method follows a suggestion from
+[@jul1anodev](https://x.com/jul1anodev/status/2129361126102274075): put the same label in two table rows with
+different versions and links, then check the Markdown still cites the right one.
+
+To get the server's own defaults back (no filter, no Source line), set `CRAWL4AI_MCP_PASSTHROUGH=1`. The filter
+needs Node.js 18+ and has no dependencies. Run its tests with `node --test tests/*.test.mjs`.
+
 ## Security notes
 
 - Keep this server **private**. Do not forward its port on a router or bind it to `0.0.0.0` on an internet-facing host.
@@ -162,6 +188,8 @@ address; use `https://` through a reverse proxy for anything else.
 | `.env.example` | Configuration template (placeholders only) |
 | `scripts/rotate-exit-ip.sh` | Exit-IP rotation (VPN mode only) |
 | `bin/crawl4ai-mcp.sh` | MCP stdio wrapper for the Crawl4AI MCP endpoint, token-file auth |
+| `lib/mcp-filter.mjs` | Stdio filter: `md` defaults to raw markdown, adds a `Source:` line |
+| `tests/mcp-filter.test.mjs` | Unit tests for the filter (`node --test tests/*.test.mjs`) |
 | `lib/token-file.sh` | Token-file checks used by the wrapper (exists, non-empty, mode 600) |
 
 ## Credits / Third-party

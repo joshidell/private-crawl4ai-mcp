@@ -192,7 +192,13 @@ Step 3 and `npx`.
 
 Wrapper variables (all optional): `CRAWL4AI_BASE_URL` (default `http://127.0.0.1:11235`), `CRAWL4AI_TOKEN_FILE`
 (default `~/.config/crawl4ai/token`, or `$SECRETS_DIR/CRAWL4AI_API_TOKEN` if `SECRETS_DIR` is set),
-`CRAWL4AI_MCP_PATH` (default `/mcp/sse`), `MCP_REMOTE_VERSION` (default `0.17.4`).
+`CRAWL4AI_MCP_PATH` (default `/mcp/sse`), `MCP_REMOTE_VERSION` (default `0.17.4`), `CRAWL4AI_MCP_PASSTHROUGH`
+(set to `1` to skip `lib/mcp-filter.mjs`).
+
+By default the wrapper runs the stream through `lib/mcp-filter.mjs` (Node 18+, no dependencies): the `md` tool
+defaults to `f=raw` (plain markdown), output starts with a `Source: <url>` line, and the tool descriptions warn that
+`fit`/`bm25` are for prose only and can drop table cells or columns. Use `raw` for tables, versions and prices.
+See the README section "Why raw markdown is the default".
 
 **Check the wrapper first** (it should start and wait on stdin; press Ctrl-C after a few seconds; a missing or
 loose token file fails immediately with a clear message):
